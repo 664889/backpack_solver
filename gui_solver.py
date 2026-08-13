@@ -1,6 +1,7 @@
 import tkinter as tk
 from tkinter import ttk, messagebox, simpledialog
 import sys
+import threading
 sys.path.append('.')
 from solver import solve_backpack
 
@@ -20,7 +21,7 @@ TEMPLATE_ITEMS = [
         "attr": "火",
         "rarity": "金",
         "cells": [(0,0)],
-        "buff_percent": 0.08,
+        "buff_percent": 0.16,
         "self_percent": 0.0,
         "damage_buff_percent": 0.0,
         "damage_self_percent": 0.0,
@@ -97,7 +98,7 @@ TEMPLATE_ITEMS = [
         "attr": "火",
         "rarity": "金",
         "cells": [(0,0), (0,1), (1,0), (1,1)],
-        "buff_percent": 0.0,
+        "buff_percent": 0.4,
         "self_percent": 0.0,
         "damage_buff_percent": 0.0,
         "damage_self_percent": 0.0,
@@ -108,7 +109,7 @@ TEMPLATE_ITEMS = [
         "attr": "火",
         "rarity": "金",
         "cells": [(0,0), (0,1), (0,2), (1,0)],
-        "buff_percent": 0.0,
+        "buff_percent": 0.4,
         "self_percent": 0.0,
         "damage_buff_percent": 0.0,
         "damage_self_percent": 0.0,
@@ -119,7 +120,7 @@ TEMPLATE_ITEMS = [
         "attr": "火",
         "rarity": "金",
         "cells": [(0,2), (1,0), (1,1), (1,2)],
-        "buff_percent": 0.0,
+        "buff_percent": 0.4,
         "self_percent": 0.0,
         "damage_buff_percent": 0.0,
         "damage_self_percent": 0.0,
@@ -130,7 +131,7 @@ TEMPLATE_ITEMS = [
         "attr": "火",
         "rarity": "金",
         "cells": [(0,0), (0,1), (0,2), (0,3)],
-        "buff_percent": 0.0,
+        "buff_percent": 0.4,
         "self_percent": 0.0,
         "damage_buff_percent": 0.0,
         "damage_self_percent": 0.0,
@@ -139,9 +140,9 @@ TEMPLATE_ITEMS = [
     {
         "name": "五格-P型",
         "attr": "火",
-        "rarity": "金",
+        "rarity": "红",
         "cells": [(0,0), (0,1), (0,2), (1,0), (1,1)],
-        "buff_percent": 0.0,
+        "buff_percent": 0.4,
         "self_percent": 0.0,
         "damage_buff_percent": 0.0,
         "damage_self_percent": 0.0,
@@ -150,9 +151,9 @@ TEMPLATE_ITEMS = [
     {
         "name": "五格-厚L型",
         "attr": "火",
-        "rarity": "金",
+        "rarity": "红",
         "cells": [(0,1), (0,2), (1,0), (1,1), (1,2)],
-        "buff_percent": 0.0,
+        "buff_percent": 0.4,
         "self_percent": 0.0,
         "damage_buff_percent": 0.0,
         "damage_self_percent": 0.0,
@@ -161,9 +162,9 @@ TEMPLATE_ITEMS = [
     {
         "name": "五格-J型",
         "attr": "火",
-        "rarity": "金",
+        "rarity": "红",
         "cells": [(0,3), (1,0), (1,1), (1,2), (1,3)],
-        "buff_percent": 0.0,
+        "buff_percent": 0.4,
         "self_percent": 0.0,
         "damage_buff_percent": 0.0,
         "damage_self_percent": 0.0,
@@ -172,9 +173,9 @@ TEMPLATE_ITEMS = [
     {
         "name": "五格-长L型",
         "attr": "火",
-        "rarity": "金",
+        "rarity": "红",
         "cells": [(0,0), (0,1), (0,2), (0,3), (1,0)],
-        "buff_percent": 0.0,
+        "buff_percent": 0.4,
         "self_percent": 0.0,
         "damage_buff_percent": 0.0,
         "damage_self_percent": 0.0,
@@ -185,7 +186,7 @@ TEMPLATE_ITEMS = [
         "attr": "火",
         "rarity": "金",
         "cells": [(0,2), (1,0), (1,1), (1,2), (2,0)],
-        "buff_percent": 0.0,
+        "buff_percent": 0.4,
         "self_percent": 0.0,
         "damage_buff_percent": 0.0,
         "damage_self_percent": 0.0,
@@ -197,7 +198,7 @@ class BackpackSolverApp:
     def __init__(self, root):
         self.root = root
         self.root.title("背包优化求解器")
-        self.root.geometry("1400x900")
+        self.root.geometry("1200x720")
 
         # 背包数据
         self.backpack_width = 7
@@ -231,6 +232,9 @@ class BackpackSolverApp:
         control_frame = ttk.Frame(backpack_frame)
         control_frame.pack(pady=5)
 
+        self.grid_count_label = ttk.Label(backpack_frame, text="总格数：0 / 0", font=('Arial', 10))
+        self.grid_count_label.pack(pady=2)
+
         ttk.Label(control_frame, text="宽:").pack(side=tk.LEFT)
         self.width_var = tk.IntVar(value=self.backpack_width)
         ttk.Spinbox(control_frame, from_=1, to=20, textvariable=self.width_var, width=4,
@@ -253,8 +257,8 @@ class BackpackSolverApp:
         result_frame = ttk.LabelFrame(left_pane, text="求解结果")
         left_pane.add(result_frame, weight=2)
 
-        solve_btn = ttk.Button(result_frame, text="求解最优摆放", command=self.solve)
-        solve_btn.pack(pady=5)
+        self.solve_btn = ttk.Button(result_frame, text="求解最优摆放", command=self.solve)
+        self.solve_btn.pack(pady=5)
 
         self.result_canvas = tk.Canvas(result_frame, height=300, bg='white')
         self.result_canvas.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
@@ -296,6 +300,12 @@ class BackpackSolverApp:
         custom_btn_frame = ttk.Frame(instance_frame)
         custom_btn_frame.pack(fill=tk.X, padx=5, pady=5)
         ttk.Button(custom_btn_frame, text="自定义添加物品", command=self.add_custom_item).pack(side=tk.LEFT)
+
+    # ---------- 已添加物品总占格计算 ----------
+    def update_grid_count(self):
+        total_cells_used = sum(len(set(item["cells"])) for item in self.items)
+        available_count = len(self.available_cells)
+        self.grid_count_label.config(text=f"总格数：{total_cells_used} / {available_count}")
 
     # ---------- 鼠标滚轮支持 ----------
     def bind_mousewheel(self, canvas):
@@ -340,6 +350,7 @@ class BackpackSolverApp:
                 btn.grid(row=y, column=x, padx=1, pady=1)
                 row_buttons.append(btn)
             self.backpack_buttons.append(row_buttons)
+        self.update_grid_count()
 
     def toggle_cell(self, x, y):
         if (x, y) in self.available_cells:
@@ -348,6 +359,7 @@ class BackpackSolverApp:
         else:
             self.available_cells.add((x, y))
             self.backpack_buttons[y][x].config(bg='lightgreen')
+        self.update_grid_count()
 
     def all_on(self):
         self.available_cells = {(x, y) for y in range(self.backpack_height)
@@ -478,6 +490,8 @@ class BackpackSolverApp:
             del_btn = ttk.Button(self.instance_inner, text="删除", command=lambda i=idx: self.delete_instance(i))
             del_btn.grid(row=idx+1, column=10, padx=2, pady=2)
 
+            self.update_grid_count()
+
     # ================== 物品编辑对话框（无 max_copies 输入） ==================
     def edit_item_dialog(self, item=None):
         dialog = tk.Toplevel(self.root)
@@ -603,6 +617,7 @@ class BackpackSolverApp:
 
     # ================== 求解与可视化 ==================
     def solve(self):
+        # 检查逻辑不变
         if not self.available_cells:
             messagebox.showwarning("提示", "背包没有可用格子")
             return
@@ -610,25 +625,44 @@ class BackpackSolverApp:
             messagebox.showwarning("提示", "请先添加物品实例")
             return
 
-        try:
-            status, base_total, damage_total, grid_indices = solve_backpack(
-                available_cells=list(self.available_cells),
-                items=self.items,
-                require_full=False,
-                time_limit=30
-            )
-        except Exception as e:
-            messagebox.showerror("求解错误", str(e))
-            return
+        # 禁用按钮，显示等待状态
+        self.solve_btn.config(state=tk.DISABLED)
+        self.result_info.config(state=tk.NORMAL)
+        self.result_info.delete(1.0, tk.END)
+        self.result_info.insert(tk.END, "正在计算中...")
+        self.result_info.config(state=tk.DISABLED)
 
+        def worker():
+            try:
+                status, base_total, damage_total, grid_indices = solve_backpack(
+                    available_cells=list(self.available_cells),
+                    items=self.items,
+                    require_full=False,
+                    time_limit=30
+                )
+                # 通过 after 在主线程更新 UI
+                self.root.after(0, self._on_solve_finished, status, base_total, damage_total, grid_indices)
+            except Exception as e:
+                self.root.after(0, self._on_solve_error, str(e))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_solve_finished(self, status, base_total, damage_total, grid_indices):
+        self.solve_btn.config(state=tk.NORMAL)
         self.result_info.config(state=tk.NORMAL)
         self.result_info.delete(1.0, tk.END)
         self.result_info.insert(tk.END, f"状态: {status}\n")
         self.result_info.insert(tk.END, f"基础总攻击力: {base_total:.2f}\n")
         self.result_info.insert(tk.END, f"伤害增幅加权值: {damage_total:.2f}\n")
         self.result_info.config(state=tk.DISABLED)
-
         self.draw_result_grid(grid_indices)
+
+    def _on_solve_error(self, error_msg):
+        self.solve_btn.config(state=tk.NORMAL)
+        self.result_info.config(state=tk.NORMAL)
+        self.result_info.delete(1.0, tk.END)
+        self.result_info.insert(tk.END, f"求解错误: {error_msg}")
+        self.result_info.config(state=tk.DISABLED)
 
     def draw_result_grid(self, grid_indices):
         self.result_canvas.delete("all")
