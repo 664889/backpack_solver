@@ -277,6 +277,17 @@ class BackpackSolverApp:
         result_frame = ttk.LabelFrame(left_pane, text="求解结果")
         left_pane.add(result_frame, weight=2)
 
+        mode_frame = ttk.Frame(result_frame)
+        mode_frame.pack(pady=5)
+        ttk.Label(mode_frame, text="求解模式:").pack(side=tk.LEFT)
+        self.mode_var = tk.StringVar(value="weighted")
+        mode_combo = ttk.Combobox(mode_frame, textvariable=self.mode_var,
+                                values=["two_stage", "weighted"],
+                                state="readonly", width=12)
+        mode_combo.pack(side=tk.LEFT, padx=5)
+        # 设置显示文本
+        mode_combo.set("weighted")  # 如果希望显示中文，可以重命名values
+
         self.solve_btn = ttk.Button(result_frame, text="求解最优摆放", command=self.solve)
         self.solve_btn.pack(pady=5)
 
@@ -791,11 +802,13 @@ class BackpackSolverApp:
 
         def worker():
             try:
+                mode = self.mode_var.get()
                 status, base_total, damage_total, grid_indices = solve_backpack(
                     available_cells=list(self.available_cells),
                     items=self.items,
                     require_full=False,
-                    time_limit=30
+                    time_limit=30,
+                    mode=mode
                 )
                 self.root.after(0, self._on_solve_finished, status, base_total, damage_total, grid_indices)
             except Exception as e:

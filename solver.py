@@ -74,13 +74,15 @@ def _build_model(available_cells, items, require_full):
     for i in range(len(placements)):
         for j in range(i + 1, len(placements)):
             p1, p2 = placements[i], placements[j]
+            s1, s2 = p1["s"], p2["s"]
+            if s1 == s2:
+                continue  # 同一物品的不同放置不可能同时选中
             if p1["attr"] != p2["attr"]:
                 continue
             if p1["cells"] & p2["cells"]:
                 continue
             if not has_adjacent(p1, p2):
                 continue
-            s1, s2 = p1["s"], p2["s"]
             if (items[s1]["buff_int"] > 0 or items[s1]["self_int"] > 0 or
                 items[s2]["buff_int"] > 0 or items[s2]["self_int"] > 0):
                 adj = model.NewBoolVar(f"adj_base_{i}_{j}")
@@ -94,16 +96,15 @@ def _build_model(available_cells, items, require_full):
     for i in range(len(placements)):
         for j in range(i + 1, len(placements)):
             p1, p2 = placements[i], placements[j]
-            # 至少有一个物品是攻击型，并且至少一方有伤害相关效果
-            if not (p1["is_attacker"] or p2["is_attacker"]):
-                continue
+            s1, s2 = p1["s"], p2["s"]
+            if s1 == s2:
+                continue  # 同上
             if p1["attr"] != p2["attr"]:
                 continue
             if p1["cells"] & p2["cells"]:
                 continue
             if not has_adjacent(p1, p2):
                 continue
-            s1, s2 = p1["s"], p2["s"]
             if (items[s1]["damage_buff_int"] > 0 or items[s1]["damage_self_int"] > 0 or
                 items[s2]["damage_buff_int"] > 0 or items[s2]["damage_self_int"] > 0):
                 adj = model.NewBoolVar(f"adj_damage_{i}_{j}")
@@ -134,28 +135,29 @@ def _build_model(available_cells, items, require_full):
     # ---------- 构建伤害总加成表达式 ----------
     damage_total_expr = 0
     for i, p in enumerate(placements):
-        if not p["is_attacker"]:
-            continue
-        base_attack_i = p["base_attack"]
+        base_i = p["base_attack"]  # 对于非攻击型物品，此值代表其基础输出（如治疗量）
         s_i = p["s"]
-        damage_bonus_i = 0
+        bonus_i = 0
 
         for (a, b), adj in adj_damage_vars.items():
             if a == i or b == i:
                 other = b if a == i else a
                 s_other = placements[other]["s"]
-                damage_bonus_i += items[s_other]["damage_buff_int"] * adj
 
-        adj_count_i = sum(adj for (a, b), adj in adj_damage_vars.items() if a == i or b == i)
-        damage_bonus_i += items[s_i]["damage_self_int"] * adj_count_i
+                # 攻击型物品享受邻居的 damage_buff_percent
+                if p["is_attacker"] and items[s_other]["damage_buff_int"] > 0:
+                    bonus_i += items[s_other]["damage_buff_int"] * adj
 
-        # 伤害项已经隐含了 var（通过 adj），无需再乘 var
-        damage_total_expr += base_attack_i * damage_bonus_i
+                # 任何物品只要自身有 damage_self_percent，就享受相邻同属性加成
+                if items[s_i]["damage_self_int"] > 0:
+                    bonus_i += items[s_i]["damage_self_int"] * adj
+
+        damage_total_expr += base_i * bonus_i
 
     return model, placements, base_total_expr, damage_total_expr
 
 
-def solve_backpack(available_cells, items, require_full=False, time_limit=30):
+def solve_backpack(available_cells, items, require_full=False, time_limit=30, mode='two_stage'):
     # ---------- 预处理物品 ----------
     for item in items:
         cells = item["cells"]
@@ -175,72 +177,130 @@ def solve_backpack(available_cells, items, require_full=False, time_limit=30):
         item["damage_self_int"] = int(round(item.get("damage_self_percent", 0) * PERCENT_SCALE))
         item["is_attacker"] = item.get("is_attacker", True)
 
-    # ---------- 第一阶段：最大化基础总攻击力 ----------
-    model1, placements1, base_expr1, _ = _build_model(available_cells, items, require_full)
-    model1.Maximize(base_expr1)
+    if mode == 'weighted':
+        # ---------- 单阶段加权目标 ----------
+        BIG_WEIGHT = 10**6
+        model, placements, base_total_expr, damage_total_expr = _build_model(available_cells, items, require_full)
+        model.Maximize(base_total_expr * BIG_WEIGHT + damage_total_expr)
 
-    solver1 = cp_model.CpSolver()
-    solver1.parameters.num_workers = 8
-    solver1.parameters.max_time_in_seconds = time_limit
+        solver = cp_model.CpSolver()
+        solver.parameters.num_workers = 8
+        solver.parameters.max_time_in_seconds = time_limit
+        status = solver.Solve(model)
 
-    status1 = solver1.Solve(model1)
-    if status1 not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
-        print("无可行解:", solver1.StatusName(status1))
-        return status1, None
+        if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+            print("无可行解:", solver.StatusName(status))
+            return solver.StatusName(status), None, None, None
 
-    best_base_val = int(solver1.ObjectiveValue())
-    print(f"[阶段1] 基础总攻击力最优值: {best_base_val / PERCENT_SCALE:.2f}")
+        best_base_val = int(solver.Value(base_total_expr))
+        best_damage_val = int(solver.Value(damage_total_expr))
+        print(f"[单阶段] 基础总攻击力最优值: {best_base_val / PERCENT_SCALE:.2f}")
+        print(f"[单阶段] 伤害增幅加权值: {best_damage_val / PERCENT_SCALE:.2f}")
 
-    # ---------- 第二阶段：重新构建模型，固定基础最优，最大化伤害 ----------
-    model2, placements2, base_expr2, damage_expr2 = _build_model(available_cells, items, require_full)
-    model2.Add(base_expr2 == best_base_val)   # 固定基础最优值
-    model2.Maximize(damage_expr2)
+        # 提取解
+        grid_indices = {}
+        for p in placements:
+            if solver.Value(p["var"]):
+                s = p["s"]
+                for x, y in p["cells"]:
+                    grid_indices[(x, y)] = s
 
-    solver2 = cp_model.CpSolver()
-    solver2.parameters.num_workers = 8
-    solver2.parameters.max_time_in_seconds = time_limit
+        # 输出网格（与两阶段相同）
+        min_x = min(x for x, y in available_cells)
+        max_x = max(x for x, y in available_cells)
+        min_y = min(y for x, y in available_cells)
+        max_y = max(y for x, y in available_cells)
 
-    status2 = solver2.Solve(model2)
-    if status2 not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
-        print("第二阶段优化失败，使用第一阶段结果")
-        solver, placements = solver1, placements1
-        best_damage_val = 0
+        print("\n最终摆放方案（### 不可用，· 空格）：")
+        for y in range(min_y, max_y + 1):
+            row = []
+            for x in range(min_x, max_x + 1):
+                if (x, y) not in available_cells:
+                    row.append(" ### ")
+                elif (x, y) in grid_indices:
+                    row.append(f"{grid_indices[(x, y)]:5d}")
+                else:
+                    row.append("  ·  ")
+            print(" | ".join(row))
+
+        final_base = best_base_val / PERCENT_SCALE
+        final_damage = best_damage_val / PERCENT_SCALE
+        print(f"\n基础总攻击力: {final_base:.2f}")
+        print(f"伤害增幅加权值: {final_damage:.2f}（次要参考）")
+        print(f"status: {solver.StatusName(status)}")
+        return solver.StatusName(status), final_base, final_damage, grid_indices
+
     else:
-        solver, placements = solver2, placements2
-        best_damage_val = int(solver2.ObjectiveValue())
-        print(f"[阶段2] 伤害增幅加权值: {best_damage_val / PERCENT_SCALE:.2f}")
+        # ---------- 原有两阶段代码 ----------
 
-    # ---------- 输出最终方案 ----------
-    grid_indices = {}
-    for p in placements:
-        if solver.Value(p["var"]):
-            s = p["s"]
-            for x, y in p["cells"]:
-                grid_indices[(x, y)] = s
+        # ---------- 第一阶段：最大化基础总攻击力 ----------
+        model1, placements1, base_expr1, _ = _build_model(available_cells, items, require_full)
+        model1.Maximize(base_expr1)
 
-    min_x = min(x for x, y in available_cells)
-    max_x = max(x for x, y in available_cells)
-    min_y = min(y for x, y in available_cells)
-    max_y = max(y for x, y in available_cells)
+        solver1 = cp_model.CpSolver()
+        solver1.parameters.num_workers = 8
+        solver1.parameters.max_time_in_seconds = time_limit
 
-    print("\n最终摆放方案（### 不可用，· 空格）：")
-    for y in range(min_y, max_y + 1):
-        row = []
-        for x in range(min_x, max_x + 1):
-            if (x, y) not in available_cells:
-                row.append(" ### ")
-            elif (x, y) in grid_indices:
-                row.append(f"{grid_indices[(x, y)]:5d}")
-            else:
-                row.append("  ·  ")
-        print(" | ".join(row))
+        status1 = solver1.Solve(model1)
+        if status1 not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+            print("无可行解:", solver1.StatusName(status1))
+            return status1, None
 
-    final_base = best_base_val / PERCENT_SCALE
-    final_damage = best_damage_val / PERCENT_SCALE
-    print(f"\n基础总攻击力: {final_base:.2f}")
-    print(f"伤害增幅加权值: {final_damage:.2f}（次要参考）")
+        best_base_val = int(solver1.ObjectiveValue())
+        print(f"[阶段1] 基础总攻击力最优值: {best_base_val / PERCENT_SCALE:.2f}")
 
-    return solver.StatusName(status2), final_base, final_damage, grid_indices
+        # ---------- 第二阶段：重新构建模型，固定基础最优，最大化伤害 ----------
+        model2, placements2, base_expr2, damage_expr2 = _build_model(available_cells, items, require_full)
+        model2.Add(base_expr2 == best_base_val)   # 固定基础最优值
+        model2.Maximize(damage_expr2)
+
+        solver2 = cp_model.CpSolver()
+        solver2.parameters.num_workers = 8
+        solver2.parameters.max_time_in_seconds = time_limit
+
+        status2 = solver2.Solve(model2)
+        if status2 not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+            print("第二阶段优化失败，使用第一阶段结果")
+            solver, placements = solver1, placements1
+            best_damage_val = 0
+        else:
+            solver, placements = solver2, placements2
+            best_damage_val = int(solver2.ObjectiveValue())
+            print(f"[阶段2] 伤害增幅加权值: {best_damage_val / PERCENT_SCALE:.2f}")
+
+        # ---------- 输出最终方案 ----------
+        grid_indices = {}
+        for p in placements:
+            if solver.Value(p["var"]):
+                s = p["s"]
+                for x, y in p["cells"]:
+                    grid_indices[(x, y)] = s
+
+        min_x = min(x for x, y in available_cells)
+        max_x = max(x for x, y in available_cells)
+        min_y = min(y for x, y in available_cells)
+        max_y = max(y for x, y in available_cells)
+
+        print("\n最终摆放方案（### 不可用，· 空格）：")
+        for y in range(min_y, max_y + 1):
+            row = []
+            for x in range(min_x, max_x + 1):
+                if (x, y) not in available_cells:
+                    row.append(" ### ")
+                elif (x, y) in grid_indices:
+                    row.append(f"{grid_indices[(x, y)]:5d}")
+                else:
+                    row.append("  ·  ")
+            print(" | ".join(row))
+
+        final_base = best_base_val / PERCENT_SCALE
+        final_damage = best_damage_val / PERCENT_SCALE
+        print(f"\n基础总攻击力: {final_base:.2f}")
+        print(f"伤害增幅加权值: {final_damage:.2f}（次要参考）")
+        print(f"status1: {solver.StatusName(status1)}")
+        print(f"status2: {solver.StatusName(status2)}")
+
+        return solver.StatusName(status2), final_base, final_damage, grid_indices
 
 
 # ==================== 测试 ====================
