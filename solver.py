@@ -49,7 +49,7 @@ def _build_model(available_cells, items, require_full):
                     "is_attacker": item["is_attacker"],
                 })
 
-    # ---------- 覆盖约束 ----------
+    # 覆盖约束
     for (x, y) in avail_set:
         cover = [p["var"] for p in placements if (x, y) in p["cells"]]
         if require_full:
@@ -57,10 +57,9 @@ def _build_model(available_cells, items, require_full):
         else:
             model.Add(sum(cover) <= 1)
 
-    # ---------- 数量限制 ----------
+    # 强制每个物品实例恰好放置一次
     for s, item in enumerate(items):
-        if item.get("max_copies") is not None:
-            model.Add(sum(p["var"] for p in placements if p["s"] == s) <= item["max_copies"])
+        model.Add(sum(p["var"] for p in placements if p["s"] == s) == 1)
 
     # ---------- 邻接判断辅助 ----------
     def has_adjacent(p1, p2):
@@ -95,7 +94,8 @@ def _build_model(available_cells, items, require_full):
     for i in range(len(placements)):
         for j in range(i + 1, len(placements)):
             p1, p2 = placements[i], placements[j]
-            if not (p1["is_attacker"] and p2["is_attacker"]):
+            # 至少有一个物品是攻击型，并且至少一方有伤害相关效果
+            if not (p1["is_attacker"] or p2["is_attacker"]):
                 continue
             if p1["attr"] != p2["attr"]:
                 continue
@@ -240,7 +240,7 @@ def solve_backpack(available_cells, items, require_full=False, time_limit=30):
     print(f"\n基础总攻击力: {final_base:.2f}")
     print(f"伤害增幅加权值: {final_damage:.2f}（次要参考）")
 
-    return status2, final_base, final_damage, grid_indices
+    return solver.StatusName(status2), final_base, final_damage, grid_indices
 
 
 # ==================== 测试 ====================

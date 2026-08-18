@@ -14,6 +14,26 @@ RARITY_COLORS = {
     "红": "#FFA07A",
 }
 
+# 格子数 -> 稀有度 -> buff_percent (基础数值增幅)
+RARITY_BUFF_MAP = {
+    1: {
+        "绿": {"buff_percent": 0.1, "self_percent": 0.0, "damage_buff_percent": 0.0, "damage_self_percent": 0.0},
+        "蓝": {"buff_percent": 0.2, "self_percent": 0.0, "damage_buff_percent": 0.0, "damage_self_percent": 0.0},
+        "紫": {"buff_percent": 0.3, "self_percent": 0.0, "damage_buff_percent": 0.0, "damage_self_percent": 0.0},
+        "金": {"buff_percent": 0.4, "self_percent": 0.0, "damage_buff_percent": 0.0, "damage_self_percent": 0.0},
+    },
+    4: {
+        "绿": {"buff_percent": 0.0, "self_percent": 0.2, "damage_buff_percent": 0.0, "damage_self_percent": 0.0},
+        "蓝": {"buff_percent": 0.0, "self_percent": 0.2, "damage_buff_percent": 0.0, "damage_self_percent": 0.0},
+        "紫": {"buff_percent": 0.0, "self_percent": 0.2, "damage_buff_percent": 0.0, "damage_self_percent": 0.0},
+        "金": {"buff_percent": 0.0, "self_percent": 0.4, "damage_buff_percent": 0.0, "damage_self_percent": 0.0},
+        "红": {"buff_percent": 0.0, "self_percent": 0.0, "damage_buff_percent": 0.0, "damage_self_percent": 0.0},
+    },
+    5: {
+        "红": {"buff_percent": 0.0, "self_percent": 0.4, "damage_buff_percent": 0.0, "damage_self_percent": 0.0},
+    },
+}
+
 # 模板物品
 TEMPLATE_ITEMS = [
     {
@@ -21,7 +41,7 @@ TEMPLATE_ITEMS = [
         "attr": "火",
         "rarity": "金",
         "cells": [(0,0)],
-        "buff_percent": 0.16,
+        "buff_percent": 0.4,
         "self_percent": 0.0,
         "damage_buff_percent": 0.0,
         "damage_self_percent": 0.0,
@@ -184,7 +204,7 @@ TEMPLATE_ITEMS = [
     {
         "name": "五格-反Z型",
         "attr": "火",
-        "rarity": "金",
+        "rarity": "红",
         "cells": [(0,2), (1,0), (1,1), (1,2), (2,0)],
         "buff_percent": 0.0,
         "self_percent": 0.4,
@@ -198,7 +218,7 @@ class BackpackSolverApp:
     def __init__(self, root):
         self.root = root
         self.root.title("背包优化求解器")
-        self.root.geometry("1200x720")
+        self.root.geometry("1400x720")
 
         # 背包数据
         self.backpack_width = 7
@@ -300,7 +320,14 @@ class BackpackSolverApp:
         custom_btn_frame = ttk.Frame(instance_frame)
         custom_btn_frame.pack(fill=tk.X, padx=5, pady=5)
         ttk.Button(custom_btn_frame, text="自定义添加物品", command=self.add_custom_item).pack(side=tk.LEFT)
+        ttk.Button(custom_btn_frame, text="一键清空", command=self.clear_instances).pack(side=tk.LEFT, padx=5)
 
+    def clear_instances(self):
+        """清空所有已添加的物品实例"""
+        self.items.clear()
+        self.instance_counter = 1  # 可选：重置计数器，使后续添加的编号从1开始
+        self.refresh_instance_list()
+        
     # ---------- 已添加物品总占格计算 ----------
     def update_grid_count(self):
         total_cells_used = sum(len(set(item["cells"])) for item in self.items)
@@ -450,47 +477,139 @@ class BackpackSolverApp:
             self.refresh_instance_list()
 
     def delete_instance(self, idx):
-        if messagebox.askyesno("确认删除", f"确定删除实例 {idx+1} 吗？"):
+        """直接删除实例，无需确认"""
+        if 0 <= idx < len(self.items):
             del self.items[idx]
             self.refresh_instance_list()
 
+    def _update_item_field(self, idx, field, value):
+        """当实例列表中的可编辑字段变化时，更新 self.items[idx]"""
+        try:
+            if field in ("buff_percent", "self_percent", "damage_buff_percent", "damage_self_percent"):
+                self.items[idx][field] = float(value)
+            elif field == "is_attacker":
+                self.items[idx][field] = bool(value)
+            else:  # attr, rarity
+                self.items[idx][field] = value
+        except (ValueError, IndexError, KeyError):
+            pass  # 忽略非法输入
+
+    def _on_rarity_change_in_list(self, idx):
+        """实例列表中稀有度变化时，根据 RARITY_BUFF_MAP 更新 buff 等字段"""
+        item = self.items[idx]
+        rarity = item["_vars"]["rarity"].get()
+        num_cells = len(set(item["cells"]))
+        defaults = RARITY_BUFF_MAP.get(num_cells, {}).get(rarity, {})
+
+        # 更新 self.items[idx] 中的字段
+        item["rarity"] = rarity
+        item["buff_percent"] = defaults.get("buff_percent", 0.0)
+        item["self_percent"] = defaults.get("self_percent", 0.0)
+        item["damage_buff_percent"] = defaults.get("damage_buff_percent", 0.0)
+        item["damage_self_percent"] = defaults.get("damage_self_percent", 0.0)
+
+        # 更新 UI 变量
+        vars = item["_vars"]
+        vars["buff_percent"].set(item["buff_percent"])
+        vars["self_percent"].set(item["self_percent"])
+        vars["damage_buff_percent"].set(item["damage_buff_percent"])
+        vars["damage_self_percent"].set(item["damage_self_percent"])
+        
     def refresh_instance_list(self):
         for widget in self.instance_inner.winfo_children():
             widget.destroy()
-        headers = ["编号", "名称", "属性", "稀有度", "格子数", "形状", "基础增幅", "伤害增幅", "攻击型", "操作"]
-        for col, text in enumerate(headers):
-            lbl = ttk.Label(self.instance_inner, text=text, font=('Arial', 9, 'bold'))
-            lbl.grid(row=0, column=col, padx=2, pady=2, sticky='w')
-        for idx, item in enumerate(self.items):
-            num_cells = len(set(item["cells"]))
-            ttk.Label(self.instance_inner, text=str(idx+1)).grid(row=idx+1, column=0, padx=2, pady=2)
-            ttk.Label(self.instance_inner, text=item["name"]).grid(row=idx+1, column=1, padx=2, pady=2)
-            ttk.Label(self.instance_inner, text=item["attr"]).grid(row=idx+1, column=2, padx=2, pady=2)
-            ttk.Label(self.instance_inner, text=item["rarity"]).grid(row=idx+1, column=3, padx=2, pady=2)
-            ttk.Label(self.instance_inner, text=str(num_cells)).grid(row=idx+1, column=4, padx=2, pady=2)
 
+        headers = [
+            ("编号", 4), ("名称", 10), ("属性", 4), ("稀有度", 4), ("格子数", 4),
+            ("形状", 6), ("buff%", 5), ("self%", 5), ("dbuff%", 5), ("dself%", 5),
+            ("攻击型", 2), ("操作", 6)
+        ]
+        for col, (text, width) in enumerate(headers):
+            lbl = ttk.Label(self.instance_inner, text=text, font=('Arial', 9, 'bold'), width=width)
+            lbl.grid(row=0, column=col, padx=2, pady=2, sticky='w')
+
+        for idx, item in enumerate(self.items):
+            # 编号
+            ttk.Label(self.instance_inner, text=str(idx+1), width=4).grid(
+                row=idx+1, column=0, padx=2, pady=2)
+            # 名称（不可编辑）
+            ttk.Label(self.instance_inner, text=item["name"], width=10).grid(
+                row=idx+1, column=1, padx=2, pady=2)
+
+            # 属性 Combobox
+            attr_var = tk.StringVar(value=item["attr"])
+            attr_cb = ttk.Combobox(self.instance_inner, textvariable=attr_var,
+                                values=["金", "木", "水", "火", "土"],
+                                state="readonly", width=4)
+            attr_cb.grid(row=idx+1, column=2, padx=2, pady=2)
+            attr_var.trace_add("write", lambda *args, i=idx, v=attr_var: self._update_item_field(i, "attr", v.get()))
+
+            # 稀有度 Combobox
+            rarity_var = tk.StringVar(value=item["rarity"])
+            rarity_cb = ttk.Combobox(self.instance_inner, textvariable=rarity_var,
+                                    values=["绿", "蓝", "紫", "金", "红"],
+                                    state="readonly", width=4)
+            rarity_cb.grid(row=idx+1, column=3, padx=2, pady=2)
+            # 绑定稀有度变化事件，自动更新 buff
+            rarity_cb.bind("<<ComboboxSelected>>", lambda e, i=idx: self._on_rarity_change_in_list(i))
+
+            # 格子数
+            num_cells = len(set(item["cells"]))
+            ttk.Label(self.instance_inner, text=str(num_cells), width=4).grid(
+                row=idx+1, column=4, padx=2, pady=2)
+
+            # 形状预览
             shape_canvas = tk.Canvas(self.instance_inner, width=50, height=50, bg='white')
             shape_canvas.grid(row=idx+1, column=5, padx=2, pady=2)
             self.draw_small_shape(shape_canvas, item["cells"])
 
-            # 基础增幅：buff_percent / self_percent
-            base_txt = f"{item['buff_percent']*100:.2f}% / {item['self_percent']*100:.2f}%"
-            ttk.Label(self.instance_inner, text=base_txt).grid(row=idx+1, column=6, padx=2, pady=2)
+            # buff% Entry
+            buff_var = tk.DoubleVar(value=item.get("buff_percent", 0.0))
+            buff_entry = ttk.Entry(self.instance_inner, textvariable=buff_var, width=5)
+            buff_entry.grid(row=idx+1, column=6, padx=2, pady=2)
+            buff_var.trace_add("write", lambda *args, i=idx, v=buff_var: self._update_item_field(i, "buff_percent", v.get()))
 
-            # 伤害增幅：damage_buff_percent / damage_self_percent
-            dmg_txt = f"{item['damage_buff_percent']*100:.2f}% / {item['damage_self_percent']*100:.2f}%"
-            ttk.Label(self.instance_inner, text=dmg_txt).grid(row=idx+1, column=7, padx=2, pady=2)
+            # self% Entry
+            self_var = tk.DoubleVar(value=item.get("self_percent", 0.0))
+            self_entry = ttk.Entry(self.instance_inner, textvariable=self_var, width=5)
+            self_entry.grid(row=idx+1, column=7, padx=2, pady=2)
+            self_var.trace_add("write", lambda *args, i=idx, v=self_var: self._update_item_field(i, "self_percent", v.get()))
 
-            # 攻击型：是/否
-            attacker_txt = "是" if item["is_attacker"] else "否"
-            ttk.Label(self.instance_inner, text=attacker_txt).grid(row=idx+1, column=8, padx=2, pady=2)
+            # dbuff% Entry
+            dbuff_var = tk.DoubleVar(value=item.get("damage_buff_percent", 0.0))
+            dbuff_entry = ttk.Entry(self.instance_inner, textvariable=dbuff_var, width=5)
+            dbuff_entry.grid(row=idx+1, column=8, padx=2, pady=2)
+            dbuff_var.trace_add("write", lambda *args, i=idx, v=dbuff_var: self._update_item_field(i, "damage_buff_percent", v.get()))
 
-            edit_btn = ttk.Button(self.instance_inner, text="编辑", command=lambda i=idx: self.edit_instance(i))
-            edit_btn.grid(row=idx+1, column=9, padx=2, pady=2)
-            del_btn = ttk.Button(self.instance_inner, text="删除", command=lambda i=idx: self.delete_instance(i))
-            del_btn.grid(row=idx+1, column=10, padx=2, pady=2)
+            # dself% Entry
+            dself_var = tk.DoubleVar(value=item.get("damage_self_percent", 0.0))
+            dself_entry = ttk.Entry(self.instance_inner, textvariable=dself_var, width=5)
+            dself_entry.grid(row=idx+1, column=9, padx=2, pady=2)
+            dself_var.trace_add("write", lambda *args, i=idx, v=dself_var: self._update_item_field(i, "damage_self_percent", v.get()))
 
-            self.update_grid_count()
+            # 攻击型 Checkbutton
+            attacker_var = tk.BooleanVar(value=item.get("is_attacker", True))
+            attacker_cb = ttk.Checkbutton(self.instance_inner, variable=attacker_var)
+            attacker_cb.grid(row=idx+1, column=10, padx=2, pady=2)
+            attacker_var.trace_add("write", lambda *args, i=idx, v=attacker_var: self._update_item_field(i, "is_attacker", v.get()))
+
+            # 删除按钮（无确认）
+            del_btn = ttk.Button(self.instance_inner, text="删除", width=6,
+                                command=lambda i=idx: self.delete_instance(i))
+            del_btn.grid(row=idx+1, column=11, padx=2, pady=2)
+
+            # 存储变量引用，便于后续更新
+            item["_vars"] = {
+                "attr": attr_var,
+                "rarity": rarity_var,
+                "buff_percent": buff_var,
+                "self_percent": self_var,
+                "damage_buff_percent": dbuff_var,
+                "damage_self_percent": dself_var,
+                "is_attacker": attacker_var
+            }
+
+        self.update_grid_count()
 
     # ================== 物品编辑对话框（无 max_copies 输入） ==================
     def edit_item_dialog(self, item=None):
@@ -500,11 +619,13 @@ class BackpackSolverApp:
         dialog.grab_set()
         row = 0
 
+        # 名称
         ttk.Label(dialog, text="名称(可空):").grid(row=row, column=0, sticky='e', padx=5, pady=2)
         name_var = tk.StringVar(value=item["name"] if item else "")
         ttk.Entry(dialog, textvariable=name_var).grid(row=row, column=1, padx=5, pady=2)
         row += 1
 
+        # 属性
         ttk.Label(dialog, text="属性:").grid(row=row, column=0, sticky='e', padx=5, pady=2)
         attr_var = tk.StringVar(value=item["attr"] if item else "火")
         attrs = ["金", "木", "水", "火", "土"]
@@ -512,49 +633,64 @@ class BackpackSolverApp:
             row=row, column=1, padx=5, pady=2)
         row += 1
 
+        # 稀有度下拉框，保存为变量 rarity_combo
         ttk.Label(dialog, text="稀有度:").grid(row=row, column=0, sticky='e', padx=5, pady=2)
         rarity_var = tk.StringVar(value=item["rarity"] if item else "绿")
         rarities = ["绿", "蓝", "紫", "金", "红"]
-        ttk.Combobox(dialog, textvariable=rarity_var, values=rarities, state="readonly").grid(
-            row=row, column=1, padx=5, pady=2)
+        rarity_combo = ttk.Combobox(dialog, textvariable=rarity_var, values=rarities, state="readonly")
+        rarity_combo.grid(row=row, column=1, padx=5, pady=2)
         row += 1
 
-        ttk.Label(dialog, text="buff_percent:").grid(row=row, column=0, sticky='e', padx=5, pady=2)
-        buff_var = tk.DoubleVar(value=item["buff_percent"] if item else 0.0)
-        ttk.Entry(dialog, textvariable=buff_var, width=10).grid(row=row, column=1, padx=5, pady=2)
-        row += 1
-
-        ttk.Label(dialog, text="self_percent:").grid(row=row, column=0, sticky='e', padx=5, pady=2)
-        self_var = tk.DoubleVar(value=item["self_percent"] if item else 0.0)
-        ttk.Entry(dialog, textvariable=self_var, width=10).grid(row=row, column=1, padx=5, pady=2)
-        row += 1
-
-        ttk.Label(dialog, text="damage_buff_percent:").grid(row=row, column=0, sticky='e', padx=5, pady=2)
-        dbuff_var = tk.DoubleVar(value=item["damage_buff_percent"] if item else 0.0)
-        ttk.Entry(dialog, textvariable=dbuff_var, width=10).grid(row=row, column=1, padx=5, pady=2)
-        row += 1
-
-        ttk.Label(dialog, text="damage_self_percent:").grid(row=row, column=0, sticky='e', padx=5, pady=2)
-        dself_var = tk.DoubleVar(value=item["damage_self_percent"] if item else 0.0)
-        ttk.Entry(dialog, textvariable=dself_var, width=10).grid(row=row, column=1, padx=5, pady=2)
-        row += 1
-
-        is_attacker_var = tk.BooleanVar(value=item["is_attacker"] if item else True)
-        ttk.Checkbutton(dialog, text="攻击型", variable=is_attacker_var).grid(
-            row=row, column=1, sticky='w', padx=5, pady=2)
-        row += 1
-
-        ttk.Label(dialog, text="形状（点击格子）:").grid(row=row, column=0, sticky='ne', padx=5, pady=2)
-        shape_frame = ttk.Frame(dialog)
-        shape_frame.grid(row=row, column=1, padx=5, pady=2)
-        row += 1
-
+        # 先初始化形状（至少一个格子），供后续 get_default_buffs 使用
         if item:
             min_dx = min(dx for dx, dy in item["cells"])
             min_dy = min(dy for dx, dy in item["cells"])
             shape_cells = {(dx - min_dx, dy - min_dy) for dx, dy in item["cells"]}
         else:
             shape_cells = {(0,0)}
+
+        # 获取默认 buff 的函数
+        def get_default_buffs(num_cells, rarity):
+            rules = RARITY_BUFF_MAP.get(num_cells, {})
+            return rules.get(rarity, {})
+
+        # 初始化默认 buff 值
+        defaults = get_default_buffs(len(shape_cells), rarity_var.get())
+
+        # 基础数值增幅
+        ttk.Label(dialog, text="buff_percent:").grid(row=row, column=0, sticky='e', padx=5, pady=2)
+        buff_var = tk.DoubleVar(value=defaults.get("buff_percent", 0.0))
+        ttk.Entry(dialog, textvariable=buff_var, width=10).grid(row=row, column=1, padx=5, pady=2)
+        row += 1
+
+        ttk.Label(dialog, text="self_percent:").grid(row=row, column=0, sticky='e', padx=5, pady=2)
+        self_var = tk.DoubleVar(value=defaults.get("self_percent", 0.0))
+        ttk.Entry(dialog, textvariable=self_var, width=10).grid(row=row, column=1, padx=5, pady=2)
+        row += 1
+
+        # 伤害增幅
+        ttk.Label(dialog, text="damage_buff_percent:").grid(row=row, column=0, sticky='e', padx=5, pady=2)
+        dbuff_var = tk.DoubleVar(value=defaults.get("damage_buff_percent", 0.0))
+        ttk.Entry(dialog, textvariable=dbuff_var, width=10).grid(row=row, column=1, padx=5, pady=2)
+        row += 1
+
+        ttk.Label(dialog, text="damage_self_percent:").grid(row=row, column=0, sticky='e', padx=5, pady=2)
+        dself_var = tk.DoubleVar(value=defaults.get("damage_self_percent", 0.0))
+        ttk.Entry(dialog, textvariable=dself_var, width=10).grid(row=row, column=1, padx=5, pady=2)
+        row += 1
+
+        # 攻击型
+        is_attacker_var = tk.BooleanVar(value=item["is_attacker"] if item else True)
+        ttk.Checkbutton(dialog, text="攻击型", variable=is_attacker_var).grid(
+            row=row, column=1, sticky='w', padx=5, pady=2)
+        row += 1
+
+        # 形状编辑
+        ttk.Label(dialog, text="形状（点击格子）:").grid(row=row, column=0, sticky='ne', padx=5, pady=2)
+        shape_frame = ttk.Frame(dialog)
+        shape_frame.grid(row=row, column=1, padx=5, pady=2)
+        row += 1
+
         shape_buttons = []
 
         def toggle_shape_cell(cx, cy):
@@ -564,6 +700,8 @@ class BackpackSolverApp:
             else:
                 shape_cells.add((cx, cy))
                 shape_buttons[cy][cx].config(bg='orange')
+            # 形状变化后更新 buff 字段
+            update_buffs_from_shape_and_rarity()
 
         for sy in range(5):
             row_buttons = []
@@ -576,6 +714,18 @@ class BackpackSolverApp:
                 row_buttons.append(btn)
             shape_buttons.append(row_buttons)
 
+        def update_buffs_from_shape_and_rarity():
+            num_cells = len(shape_cells)
+            defaults = get_default_buffs(num_cells, rarity_var.get())
+            buff_var.set(defaults.get("buff_percent", 0.0))
+            self_var.set(defaults.get("self_percent", 0.0))
+            dbuff_var.set(defaults.get("damage_buff_percent", 0.0))
+            dself_var.set(defaults.get("damage_self_percent", 0.0))
+
+        # 绑定稀有度变化事件
+        rarity_combo.bind("<<ComboboxSelected>>", lambda e: update_buffs_from_shape_and_rarity())
+
+        # 确定/取消按钮
         button_frame = ttk.Frame(dialog)
         button_frame.grid(row=row+1, column=0, columnspan=2, pady=10)
         result = {'item': None}
@@ -617,7 +767,6 @@ class BackpackSolverApp:
 
     # ================== 求解与可视化 ==================
     def solve(self):
-        # 检查逻辑不变
         if not self.available_cells:
             messagebox.showwarning("提示", "背包没有可用格子")
             return
@@ -625,12 +774,20 @@ class BackpackSolverApp:
             messagebox.showwarning("提示", "请先添加物品实例")
             return
 
-        # 禁用按钮，显示等待状态
+        total_cells_used = sum(len(set(item["cells"])) for item in self.items)
+        available_count = len(self.available_cells)
+
+        if total_cells_used > available_count:
+            messagebox.showerror("错误", f"物品总格数（{total_cells_used}）超过背包空间（{available_count}），无法全部放入。")
+            return
+
+        # 禁用按钮并显示计算中
         self.solve_btn.config(state=tk.DISABLED)
         self.result_info.config(state=tk.NORMAL)
         self.result_info.delete(1.0, tk.END)
         self.result_info.insert(tk.END, "正在计算中...")
         self.result_info.config(state=tk.DISABLED)
+        self.root.update_idletasks()
 
         def worker():
             try:
@@ -640,7 +797,6 @@ class BackpackSolverApp:
                     require_full=False,
                     time_limit=30
                 )
-                # 通过 after 在主线程更新 UI
                 self.root.after(0, self._on_solve_finished, status, base_total, damage_total, grid_indices)
             except Exception as e:
                 self.root.after(0, self._on_solve_error, str(e))
